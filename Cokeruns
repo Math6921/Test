@@ -1,0 +1,583 @@
+tier1.
+QBCore = exports['qb-core']:GetCoreObject()
+local hasJob = false
+local cooldowndykker = false
+local created_Ped
+
+local function CreatePeddykker()
+    local coords = Config.PeddykkerCoords
+    created_Ped = CreatePed(5, GetHashKey(Config.Peddykker), coords.x, coords.y, coords.z, coords.w, false, true)
+    FreezeEntityPosition(created_Ped, true)
+    SetEntityInvincible(created_Ped, true)
+    SetBlockingOfNonTemporaryEvents(created_Ped, true)
+
+    exports.ox_target:addLocalEntity(created_Ped, {
+        {
+            name = 'takeDykkerJob',
+            event = 'cokerundyk:client:takeJobdykker',
+            icon = 'fas fa-car',
+            label = Config.PeddykkerInteraction,
+            distance = 2.5,
+        }
+    })
+end
+
+CreateThread(function()
+    RequestModel(GetHashKey(Config.Peddykker))
+    while not HasModelLoaded(GetHashKey(Config.Peddykker)) do Wait(1) end
+    CreatePeddykker()
+end)
+
+
+RegisterNetEvent('cokerundyk:client:startcooldowndykker', function()
+    cooldowndykker = true
+    SetTimeout(Config.cooldowndykker * 60000, function()
+        cooldowndykker = false
+    end)
+end)
+
+
+RegisterNetEvent('cokerundyk:client:takeJobdykker', function()
+    if cooldowndykker then
+        QBCore.Functions.Notify(Config.Peddykkercooldowndykker, 'error', 5000)
+        return
+    end
+    if hasJob then return end
+
+    hasJob = true
+
+    local randomCar = Config.carModeldykker[math.random(#Config.carModeldykker)]
+    local randomPos = Config.carSpawndykker[math.random(#Config.carSpawndykker)]
+
+    QBCore.Functions.Notify(Config.PeddykkerGoToCoords, 'success', 5000)
+    SetNewWaypoint(randomPos.x, randomPos.y)
+    QBCore.Functions.SpawnVehicle(randomCar, function(veh)
+        local plate = QBCore.Functions.GetPlate(veh)
+        SetEntityCoords(veh, randomPos.x, randomPos.y, randomPos.z)
+        SetEntityHeading(veh, randomPos.w)
+        Entity(veh).state.fuel = 100.0
+        TriggerServerEvent('carrun:server:addTrunkItems', plate)
+        SetVehicleEngineOn(veh, true, true)
+        SetVehicleDoorsLocked(veh, 1)
+        SetVehicleDoorsLockedForAllPlayers(veh, false)
+        SetPtfxAssetNextCall("core")
+        local effect = StartParticleFxLoopedAtCoord("exp_grd_flare", randomPos.x, randomPos.y, randomPos.z + 1, 0.0, 0.0, 0.0, 2.0, false, false, false, false)
+        SetTimeout(60 * 1000, function()
+            if DoesParticleFxLoopedExist(effect) then
+                StopParticleFxLooped(effect, 0)
+            end
+        end)
+    end, randomPos, true)
+end)
+
+
+tier2.
+QBCore = exports['qb-core']:GetCoreObject()
+local hasJob = false
+local cooldown = false
+local created_Ped
+local spawnedGuards = {}
+local randomCarSpawn = Config.CarRunCarSpawns[math.random(#Config.CarRunCarSpawns)]
+local randomPos = randomCarSpawn.pos  -- vector4
+local guards = randomCarSpawn.guards 
+
+
+-- Spawn NPC
+local function CreateNPC()
+    local coords = Config.CarRunNPCCoords
+    created_Ped = CreatePed(5, GetHashKey(Config.CarRunNPC), coords.x, coords.y, coords.z, coords.w, false, true)
+    FreezeEntityPosition(created_Ped, true)
+    SetEntityInvincible(created_Ped, true)
+    SetBlockingOfNonTemporaryEvents(created_Ped, true)
+
+    exports.ox_target:addLocalEntity(created_Ped, {
+        {
+            name = 'takeCarRunJob',
+            event = 'carrun:client:takeJobCarRun',
+            icon = 'fas fa-car',
+            label = Config.CarRunInteraction,
+            distance = 2.5,
+        }
+    })
+end
+
+local function SpawnNPC()
+    CreateThread(function()
+        RequestModel(GetHashKey(Config.CarRunNPC))
+        while not HasModelLoaded(GetHashKey(Config.CarRunNPC)) do Wait(1) end
+        CreateNPC()
+    end)
+end
+
+CreateThread(function()
+    SpawnNPC()
+end)
+
+RegisterNetEvent('carrun:client:startCooldown', function()
+    cooldown = true
+    SetTimeout(Config.CarRunCooldown * 60000, function()
+        cooldown = false
+    end)
+end)
+
+local function GuardDamageHandler()
+    AddEventHandler('gameEventTriggered', function(name, args)
+        if name == "CEventNetworkEntityDamage" then
+            local victim = args[1] 
+            local attacker = args[2] 
+            if victim == PlayerPedId() and attacker then
+                for _, guard in ipairs(spawnedGuards) do
+                    if attacker == guard then
+                        -- Overrid damage til 15
+                        SetEntityHealth(victim, GetEntityHealth(victim) - 5)
+                        CancelEvent() 
+                    end
+                end
+            end
+        end
+    end)
+end
+
+CreateThread(function()
+    GuardDamageHandler()
+end)
+
+local function SpawnGuards(guards)
+    local playerPed = PlayerPedId()
+
+    for _, guard in ipairs(guards) do
+        CreateThread(function()
+            RequestModel(GetHashKey(guard.model))
+            while not HasModelLoaded(GetHashKey(guard.model)) do Wait(1) end
+
+            local ped = CreatePed(5, GetHashKey(guard.model), guard.offset.x, guard.offset.y, guard.offset.z, 0.0, false, true)
+            SetPedArmour(ped, guard.armor)
+            SetEntityHealth(ped, guard.health)
+            GiveWeaponToPed(ped, GetHashKey(guard.weapon), 250, true, true)
+            SetPedAsEnemy(ped, true)
+            SetBlockingOfNonTemporaryEvents(ped, true)
+            SetPedRelationshipGroupHash(ped, GetHashKey("HATES_PLAYER"))
+
+            -- Aggressive AI mod
+            SetPedCanRagdollFromPlayerImpact(ped, true)
+            SetPedCombatAttributes(ped, 46, false) -- Can fight even if dead
+            SetPedCombatAttributes(ped, 5, true) -- Can fight while fleeing
+            SetPedFleeAttributes(ped, 0, 0) -- Don't flee
+            TaskCombatPed(ped, playerPed, 0, 16)
+
+            table.insert(spawnedGuards, ped)
+        end)
+    end
+end
+
+RegisterNetEvent('carrun:client:takeJobCarRun', function()
+    if cooldown then
+        QBCore.Functions.Notify(Config.CarRunCooldownText, 'error', 5000)
+        return
+    end
+    if hasJob then return end
+
+    hasJob = true
+    local randomCar = Config.CarRunCars[math.random(#Config.CarRunCars)]
+    local randomCarSpawn = Config.CarRunCarSpawns[math.random(#Config.CarRunCarSpawns)]
+    local randomPos = randomCarSpawn.pos
+    local guards = randomCarSpawn.guards
+    QBCore.Functions.Notify(Config.CarRunGoToCoords, 'success', 5000)
+    SetNewWaypoint(randomPos.x, randomPos.y)
+    SpawnGuards(guards)
+    QBCore.Functions.SpawnVehicle(randomCar, function(veh)
+        local plate = QBCore.Functions.GetPlate(veh)
+        SetEntityCoords(veh, randomPos.x, randomPos.y, randomPos.z)
+        SetEntityHeading(veh, randomPos.w)
+        Entity(veh).state.fuel = 100.0
+        TriggerServerEvent('carrun:server:addTrunkItems', plate)
+        SetVehicleEngineOn(veh, true, true)
+        SetVehicleDoorsLocked(veh, 2)
+        SetVehicleDoorsLockedForAllPlayers(veh, true)
+
+        -- job timer
+        SetTimeout(Config.CarRunJobTime * 60000, function()
+            if hasJob then
+                hasJob = false
+                QBCore.Functions.Notify(Config.CarRunJobEndText, 'error', 5000)
+                DeleteVehicle(veh)
+                -- clean up guards
+                for _, ped in ipairs(spawnedGuards) do
+                    if DoesEntityExist(ped) then
+                        DeleteEntity(ped)
+                    end
+                end
+                spawnedGuards = {}
+                TriggerEvent('carrun:client:startCooldown')
+            end
+        end)
+    end, randomPos, true)
+end)
+
+Tier3.
+QBCore = exports['qb-core']:GetCoreObject()
+local spawnedCrates = {}
+local spawnedGuards = {}
+local heistActive = false
+local openedCrates = {}
+local crateCooldowns = {}
+local rewardUnlocked = false
+-- Heist start boxzone
+local parameters = {
+    coords = Config.HeistStartCoords,
+    size = vec3(1.5, 1.5, 2.0),
+    rotation = 0,
+    debug = false,
+    options = {
+        { 
+            items = 'hackcard',
+            name = 'startHeist',
+            event = 'heist:client:startHeist',
+            icon = 'fa-brands fa-hackerrank',
+            label = 'Hack terminal',
+            canInteract = function()
+                return true
+            end
+        }
+    }
+}
+exports.ox_target:addBoxZone(parameters)
+
+
+local function SpawnGuards(guards)
+    local playerPed = PlayerPedId()
+    local guardGroup = GetHashKey("HEIST_GUARDS")
+    AddRelationshipGroup("HEIST_GUARDS")
+    SetRelationshipBetweenGroups(5, guardGroup, GetHashKey("PLAYER")) 
+    SetRelationshipBetweenGroups(0, guardGroup, guardGroup)           
+    SetRelationshipBetweenGroups(0, GetHashKey("PLAYER"), guardGroup)
+
+    for _, guard in ipairs(guards) do
+        CreateThread(function()
+            RequestModel(GetHashKey(guard.model))
+            while not HasModelLoaded(GetHashKey(guard.model)) do Wait(1) end
+            local ped = CreatePed(5, GetHashKey(guard.model), guard.offset.x, guard.offset.y, guard.offset.z, 0.0, false, true)
+            SetPedArmour(ped, guard.armor)
+            SetEntityHealth(ped, guard.health)
+            GiveWeaponToPed(ped, GetHashKey(guard.weapon), 250, true, true)
+            SetPedAsEnemy(ped, true)
+            SetPedRelationshipGroupHash(ped, guardGroup)
+            SetBlockingOfNonTemporaryEvents(ped, true)
+            SetPedFleeAttributes(ped, 0, 0)
+            SetPedCombatAttributes(ped, 46, false)
+            SetPedCombatAttributes(ped, 5, false)
+            SetPedCombatAttributes(ped, 3, true)
+            SetPedCanRagdoll(ped, false)
+            TaskCombatPed(ped, playerPed, 0, 16)
+            TaskGuardCurrentPosition(ped, 3.0, 3.0, true)
+            table.insert(spawnedGuards, ped)
+        end)
+    end
+end
+
+local function SpawnHeistCrates()
+    for i, crate in ipairs(Config.HeistCrates) do
+        CreateThread(function()
+            -- spawn crate prop
+            local propModel = crate.props[math.random(#crate.props)]
+            local box = CreateObject(GetHashKey(propModel), crate.pos.x, crate.pos.y, crate.pos.z, false, false, false)
+            SetEntityHeading(box, crate.pos.w)
+            FreezeEntityPosition(box, true)
+            PlaceObjectOnGroundProperly(box)
+
+            -- ox_target
+            exports.ox_target:addBoxZone({
+                coords = vector3(crate.pos.x, crate.pos.y, crate.pos.z),
+                size = vec3(1.5, 1.5, 2.0),
+                rotation = crate.pos.w,
+                debug = true,
+                options = {
+                    {
+                        name = 'heistCrate'..i,
+                        event = 'heist:client:openCrate',
+                        icon = 'fa-solid fa-user-ninja',
+                        label = 'Stjæl tingene',
+                        crateIndex = i,
+                        canInteract = function()
+                            local playerPed = PlayerPedId()
+                            local weapon = GetSelectedPedWeapon(playerPed)
+                            local hasKnife = weapon == `WEAPON_KNIFE`
+                            return heistActive and not openedCrates[i] and hasKnife
+                        end
+                    } 
+                }
+            })
+
+            table.insert(spawnedCrates, {prop = box, crate = crate})
+
+            -- spawn guards hvis der er nogen
+            if crate.guards and #crate.guards > 0 then
+                SpawnGuards(crate.guards)
+            end
+        end)
+    end
+end
+
+local function GuardDamageHandler()
+    AddEventHandler('gameEventTriggered', function(name, args)
+        if name == "CEventNetworkEntityDamage" then
+            local victim = args[1]
+            local attacker = args[2]
+            if victim == PlayerPedId() and attacker then
+                for _, guard in ipairs(spawnedGuards) do
+                    if attacker == guard then
+                        SetEntityHealth(victim, GetEntityHealth(victim) - 5)
+                        CancelEvent()
+                    end
+                end
+            end
+        end
+    end)
+end
+CreateThread(function()
+    GuardDamageHandler()
+end)
+
+RegisterNetEvent('heist:client:startHeist', function()
+    local hackCard = exports.ox_inventory:Search('count', 'hackcard')
+
+    if hackCard < 1 then
+        QBCore.Functions.Notify(Config.HeistNoHackCard, "error")
+        return
+    end
+
+    local playerPed = PlayerPedId()
+    exports['ps-dispatch']:DrugBoatRobbery()
+    TaskStartScenarioInPlace(playerPed, "WORLD_HUMAN_STAND_MOBILE", 0, true)
+
+    exports['ps-ui']:VarHack(function(success)
+        ClearPedTasks(playerPed)
+        if success then
+            QBCore.Functions.Notify(Config.HeistSuccess, "success")
+            TriggerServerEvent('heist:server:removeHackCard', 1)
+            heistActive = true
+            SpawnHeistCrates()
+        else
+            QBCore.Functions.Notify(Config.HeistFail, "error")
+        end
+    end, 2, 10)
+end)
+
+
+RegisterNetEvent('heist:client:openCrate', function(data)
+    local crateIndex = data.crateIndex
+    local crate = Config.HeistCrates[crateIndex]
+
+    if not crate or not crate.items or openedCrates[crateIndex] then
+        QBCore.Functions.Notify(Config.HeistCrateEmpty, "error")
+        return
+    end
+
+    if crateCooldowns[crateIndex] then
+        QBCore.Functions.Notify(Config.HeistCrateCooldown, "error")
+        return
+    end
+
+    local playerPed = PlayerPedId()
+    TaskStartScenarioInPlace(playerPed, "PROP_HUMAN_BUM_BIN", 0, true)
+
+    exports['ps-ui']:Circle(function(success)
+        ClearPedTasks(playerPed)
+
+        if success then
+            local item = crate.items[math.random(#crate.items)]
+            local amount = math.random(item.min, item.max)
+            TriggerServerEvent('heist:server:addItemToPlayer', item.name, amount)
+            QBCore.Functions.Notify(Config.HeistFoundItem.." "..amount.." "..item.name, "success")
+            openedCrates[crateIndex] = true
+
+            SetTimeout(5000, function()
+                if spawnedCrates[crateIndex] and DoesEntityExist(spawnedCrates[crateIndex].prop) then
+                    DeleteObject(spawnedCrates[crateIndex].prop)
+                    spawnedCrates[crateIndex].prop = nil
+                end
+            end)
+        else
+            QBCore.Functions.Notify(Config.HeistWaitBeforeRetry, "error")
+            crateCooldowns[crateIndex] = true
+            SetTimeout(10000, function()
+                crateCooldowns[crateIndex] = nil
+            end)
+        end
+    end, 1, 10)
+end)
+local rewardUnlocked = false -- tracker om minigame er gennemført
+
+exports.ox_target:addBoxZone({
+    coords = vector3(-2081.27, -1022.47, 8.7),
+    size = vec3(1.5, 1.5, 1.0),
+    rotation = 0,
+    debug = true,
+    options = {
+        {
+            name = 'lastHeistMiniGame',
+            event = 'heist:client:lastMiniGame',
+            icon = 'fa-solid fa-brain',
+            label = 'BIG THINGZ',
+            canInteract = function()
+                return heistActive and not rewardUnlocked
+            end
+        }
+    }
+})
+
+RegisterNetEvent('heist:client:lastMiniGame', function()
+    local hackTimeLimit = 30 
+    exports['ps-ui']:VarHack(function(success)
+        if success then
+            if not rewardTimerActive then
+                rewardTimerActive = true
+                CreateThread(function()
+                    Wait(1 * 60 * 1000) -- 8 minutter
+                    rewardUnlocked = true
+                    rewardTimerActive = false
+                    PlaySoundFrontend(-1, "Event_Start_Text", "GTAO_FM_Events_Soundset", true) -- lyd når tiden er gået
+                end)
+            end
+        else
+            QBCore.Functions.Notify("Hacket fejlede!", "error")
+        end
+    end, hackTimeLimit)
+end)
+
+CreateThread(function()
+    local propModel = "xm3_prop_xm3_crate_phac_01a"
+    local crateCoords = vector3(-2077.62, -1020.51, 8.97)
+    rewardCrate = CreateObject(GetHashKey(propModel), crateCoords.x, crateCoords.y, crateCoords.z, false, false, false)
+    SetEntityHeading(rewardCrate, 0.0)
+    FreezeEntityPosition(rewardCrate, true)
+    PlaceObjectOnGroundProperly(rewardCrate)
+
+    exports.ox_target:addBoxZone({
+        coords = crateCoords,
+        size = vec3(1.5, 1.5, 2.0),
+        rotation = 0,
+        debug = false,
+        options = {
+            {
+                name = 'rewardLastCrate',
+                event = 'heist:client:openRewardLast',
+                icon = 'fa-solid fa-box-open',
+                label = 'Åbn hovedpræmien',
+                canInteract = function()
+                    return rewardUnlocked -- HUSKE AT ÆNDRE EFTER FÆRDIG TEST
+                end
+            }
+        }
+    })
+end)
+
+RegisterNetEvent('heist:client:openRewardLast', function()
+    if not rewardUnlocked then return end
+
+    local item = Config.RewardLast
+    TriggerServerEvent('heist:server:addItemToPlayer', item.name, item.amount or 1)
+    QBCore.Functions.Notify("Du modtog hovedpræmien: "..item.name, "success")
+
+    rewardUnlocked = false -- reset så den ikke kan lootes igen
+    if rewardCrate and DoesEntityExist(rewardCrate) then
+        DeleteObject(rewardCrate)
+        rewardCrate = nil
+    end
+end)
+
+Server.
+local QBCore = exports['qb-core']:GetCoreObject()
+local ox_inventory = exports.ox_inventory
+
+
+
+---- DYKKER
+RegisterNetEvent('cokerundyk:server:addItem', function(plate)
+    local rewards = config.rewardItemsdykker
+    if not rewards or #rewards == 0 then return end
+
+    -- Vælg et tilfældigt item fra listen
+    local randomItem = rewards[math.random(#rewards)]
+
+    -- Vælg tilfældigt antal indenfor min/max
+    local amount = math.random(randomItem.min, randomItem.max)
+
+    -- Læg i trunk
+    exports.ox_inventory:AddItem("trunk"..plate, randomItem.name, amount)
+end)
+
+
+---- CAR RUN
+RegisterNetEvent('carrun:server:addTrunkItems', function(plate)
+    local rewards = Config.CarRunRewardItems
+    if not rewards or #rewards == 0 then return end
+
+    local randomItem = rewards[math.random(#rewards)]
+    local amount = math.random(randomItem.min, randomItem.max)
+
+    exports.ox_inventory:AddItem("trunk"..plate, randomItem.name, amount)
+end)
+
+
+-- Cokeheist yacht
+RegisterNetEvent('heist:server:removeHackCard', function(amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if Player then
+        Player.Functions.RemoveItem('hackcard', amount)
+    end
+end)
+
+RegisterNetEvent('heist:server:addItemToPlayer', function(itemName, amount)
+    local src = source
+    local Player = QBCore.Functions.GetPlayer(src)
+    if Player then
+        exports.ox_inventory:AddItem(src, itemName, amount)
+    end
+end)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
